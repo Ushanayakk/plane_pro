@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ETL File Analyzer</title>
+</head>
+<body>
+
+<h2>Upload File</h2>
+
+<input type="file" id="fileInput">
+<button onclick="uploadFile()">Upload</button>
+
+<h3>Extracted Text:</h3>
+<pre id="output"></pre>
+
+<h3>Summary:</h3>
+<pre id="summary"></pre>
+
+<script>
+async function uploadFile() {
+    const fileInput = document.getElementById("fileInput");
+
+    if (!fileInput.files.length) {
+        alert("Select a file first");
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append("file", fileInput.files[0]);
+
+    const response = await fetch("http://localhost:5000/upload", {
+        method: "POST",
+        body: formData
+    });
+
+    const data = await response.json();
+
+    if (data.error) {
+        alert(data.error);
+        return;
+    }
+
+    document.getElementById("output").textContent = data.extracted_text;
+    document.getElementById("summary").textContent = data.summary;
+}
+</script>
+
+</body>
+</html>
