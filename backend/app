@@ -1,0 +1,115 @@
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+from pymongo import MongoClient
+import pandas as pd
+from PyPDF2 import PdfReader
+import speech_recognition as sr
+from pydub import AudioSegment
+import os
+from pydub import AudioSegment
+AudioSegment.converter = r"C:\ffmpeg-8.0.1-essentials_build\ffmpeg-8.0.1-essentials_build\bin\ffmpeg.exe"
+
+app = Flask(__name__)
+CORS(app)
+
+# MongoDB Connection
+client = MongoClient("mongodb://localhost:27017/")
+db = client["etl_project"]
+collection = db["files"]
+
+UPLOAD_FOLDER = "uploads"
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+
+# ---------- TEXT EXTRACTION FUNCTIONS ----------
+
+def extract_text_from_pdf(path):
+    reader = PdfReader(path)
+    text = ""
+    for page in reader.pages:
+        text += page.extract_text() + "\n"
+    return text
+
+
+def extract_text_from_excel(path):
+    df = pd.read_excel(path)
+    return df.to_string()
+
+
+def extract_text_from_audio(path):
+    recognizer = sr.Recognizer()
+
+    if path.endswith(".mp3"):
+        sound = AudioSegment.from_mp3(path)
+        path = path.replace(".mp3", ".wav")
+        sound.export(path, format="wav")
+
+    with sr.AudioFile(path) as source:
+        audio = recognizer.record(source)
+
+    return recognizer.recognize_google(audio)
+
+
+def transform_text(text):
+    cleaned = text.replace("\n", " ").strip()
+    summary = cleaned[:200] + "..." if len(cleaned) > 200 else cleaned
+    return cleaned, summary
+
+
+# ---------- API ROUTE ----------
+
+@app.route('/upload', methods=['POST'])
+def upload():
+    print("Upload request received")
+
+    if 'file' not in request.files:
+        return jsonify({"error": "No file uploaded"}), 400
+
+    file = request.files['file']
+
+    if file.filename == '':
+        return jsonify({"error": "Empty filename"}), 400
+
+    filepath = os.path.join(UPLOAD_FOLDER, file.filename)
+    file.save(filepath)
+
+    ext = file.filename.split('.')[-1].lower()
+
+    try:
+        if ext == "pdf":
+            text = extract_text_from_pdf(filepath)
+
+        elif ext in ["xls", "xlsx"]:
+            text = extract_text_from_excel(filepath)
+
+        elif ext in ["wav", "mp3"]:
+            text = extract_text_from_audio(filepath)
+
+        elif ext == "txt":
+            with open(filepath, "r", encoding="utf-8") as f:
+                text = f.read()
+        else:
+            return jsonify({"error": "Unsupported file type"}), 400
+
+        cleaned, summary = transform_text(text)
+
+        # Store in MongoDB
+        collection.insert_one({
+            "filename": file.filename,
+            "content": cleaned,
+            "summary": summary
+        })
+
+        return jsonify({
+            "filename": file.filename,
+            "extracted_text": cleaned,
+            "summary": summary
+        })
+
+    except Exception as e:
+        print("ERROR:", str(e))
+        return jsonify({"error": str(e)}), 500
+
+
+if __name__ == '__main__':
+    app.run(debug=True)
